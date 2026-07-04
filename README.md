@@ -1,0 +1,102 @@
+# async_token_prepper
+
+An Elixir/OTP harness that maintains an **ahead-of-time, read-optimized "LLM read
+view"** of a codebase — continuously, in the background, as a durable git branch.
+
+The coding agent keeps **writing** to its real feature branch. The harness keeps a
+separate `ctx/read-view` branch (in its own worktree) holding a compacted version
+of the code + prose: signatures, types and doc comments with function bodies
+elided, docs reduced to outline + lede. The view "may not run, but has everything
+an LLM needs to read" — so reads are instant, with zero request-time latency.
+
+## Why this is different from inline compressors
+
+Tools like Headroom and lean-ctx compress **inline at request time** — a proxy/MCP
+layer that compacts synchronously in the hot path. This harness does the opposite:
+it **materializes** the compacted view ahead of time into a git artifact that
+persists even when the harness is down, is diffable and inspectable, and costs the
+agent nothing to read.
+
+## Faithfulness (the governing principle)
+
+Deterministic passes are exact and are ground truth. The LLM never writes a
+signature or a fact — it only produces clearly-labelled, physically-separated
+*advisory* prose. A view that hallucinates a signature is worse than no view.
+
+| Language | Skeletonizer | Fidelity |
+|---|---|---|
+| Elixir | AST-exact (`Code.string_to_quoted`), verbatim slices, bodies elided; re-parses | `:exact` |
+| TS/JS | copy-only line extraction, container recursion; every emitted line is a verbatim substring | `:heuristic` |
+| Markdown/prose | outline + first sentence per section | `:exact` |
+| unknown/binary | passthrough / stub — never fabricated | `:raw_fallback` |
+
+The default `profile` is `:faithful` (LLM off). `:faithful_plus_advisory` adds a
+gated, labelled LLM summary; if the model is down (health gate `:degraded`),
+truncated, or returns non-JSON, the advisory section is simply omitted.
+
+## What it compacts
+
+1. **The repo** — code skeletons + reduced docs → `ctx/read-view` worktree.
+2. **The conversation chain** — Claude Code transcripts (`~/.claude/projects/*/*.jsonl`),
+   via a deterministic phase (exact tool histogram, file categorisation, errors with
+   resolution status, token usage **summed from the real `usage` fields**) plus an
+   optional gated advisory summary. (Ported from the opencode hybrid-compaction PR.)
+
+## Architecture
+
+```
+Application
+├── Config.Store · Telemetry
+├── Finch · LLM.HealthGate                      # shared local-inference resource
+├── Repo.Registry · Repo.DynamicSup             # per-repo, fault-isolated
+│   └── (per repo) WorktreeManager · Watcher · JobCoordinator
+└── Job.TaskSupervisor · MCP.Server
+```
+
+- **WorktreeManager** — the only process that shells git for a repo (serialized
+  mailbox, no global lock). Bootstraps the orphan read-view worktree outside the
+  source tree; commits a generation only when the tree changed, labelled with the
+  source sha.
+- **Generation** — lists tracked files at a sha, reads via `git show` (no checkout),
+  renders each, writes `context/MANIFEST.json`.
+- **Watcher** — cancel-and-reset debounce so an event burst collapses to one
+  generation off a consistent HEAD snapshot.
+- **MCP.Server** — the consumption surface. `read_view` returns the skeleton **plus**
+  `{source_sha, fidelity, language}` so the agent knows how stale/trustworthy it is
+  and when to fall back to the real file.
+
+## Usage
+
+```bash
+mix deps.get
+mix test                      # 53 BDD scenarios (Gherkin .feature files)
+
+# one-shot generation for a configured repo
+mix atp.gen --repo my_repo
+
+# serve a repo's read-view over MCP (stdio) — launch from an MCP client
+mix atp.serve --repo my_repo
+```
+
+Configure repos in `config/dev.exs`:
+
+```elixir
+config :async_token_prepper,
+  repos: [
+    %{
+      id: "my_repo",
+      path: "/path/to/repo",
+      source_ref: "HEAD",
+      include: ["lib/**", "*.md"],
+      exclude: ["_build/**", "deps/**"],
+      profile: :faithful          # or :faithful_plus_advisory
+    }
+  ]
+```
+
+## Testing
+
+Every behaviour has a Gherkin `.feature` file (under `features/`, compiled to
+ExUnit by Cabbage) in parity with the implementation. The suite covers the
+faithfulness invariants, transcript facts with hand-computed token sums, git
+worktree lifecycle, LLM gating (Bypass-backed), and the full pipeline end-to-end.
