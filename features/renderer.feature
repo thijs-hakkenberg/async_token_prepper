@@ -16,7 +16,7 @@ Feature: View rendering with fidelity and staleness banner
     And the rendered view has a banner naming source sha "abc123"
     And the rendered body does not contain ":world"
 
-  Scenario: A TypeScript file renders heuristic fidelity
+  Scenario: A TypeScript file renders exact fidelity via tree-sitter
     Given the source file "src/app.ts" at sha "def456" with content:
       """
       export function f(): void {
@@ -24,7 +24,8 @@ Feature: View rendering with fidelity and staleness banner
       }
       """
     When the file is rendered
-    Then the rendered fidelity is heuristic
+    Then the rendered fidelity is exact
+    And the rendered body does not contain "doWork()"
 
   Scenario: An unknown binary-ish file renders raw fallback
     Given the source file "data.bin" at sha "000000" with content:

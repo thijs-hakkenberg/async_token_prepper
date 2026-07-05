@@ -31,6 +31,7 @@ defmodule AsyncTokenPrepper.MixProject do
       {:jason, "~> 1.4"},
       {:file_system, "~> 1.0"},
       {:ecto, "~> 3.12"},
+      {:rustler, "~> 0.38"},
       {:telemetry, "~> 1.2"},
       {:telemetry_poller, "~> 1.1"},
       {:mox, "~> 1.1", only: :test},

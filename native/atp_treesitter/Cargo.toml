@@ -1,0 +1,15 @@
+[package]
+name = "atp_treesitter"
+version = "0.1.0"
+authors = ["Thijs Hakkenberg"]
+edition = "2021"
+
+[lib]
+name = "atp_treesitter"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+rustler = "0.38"
+tree-sitter = "0.26"
+tree-sitter-typescript = "0.23"

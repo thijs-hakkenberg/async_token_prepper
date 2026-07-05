@@ -44,7 +44,9 @@ defmodule AsyncTokenPrepper.Compact.Renderer do
   end
 
   defp skeletonize(:typescript, source) do
-    {:ok, body, fidelity} = Skeletonizer.LineBased.skeletonize(source)
+    # Prefer the grammar-accurate tree-sitter skeletonizer; it falls back to the
+    # regex LineBased extractor internally if the NIF is unavailable.
+    {:ok, body, fidelity} = Skeletonizer.TreeSitter.skeletonize(source)
     {body, fidelity}
   end
 

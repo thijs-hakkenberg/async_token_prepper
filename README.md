@@ -26,9 +26,16 @@ signature or a fact — it only produces clearly-labelled, physically-separated
 | Language | Skeletonizer | Fidelity |
 |---|---|---|
 | Elixir | AST-exact (`Code.string_to_quoted`), verbatim slices, bodies elided; re-parses | `:exact` |
-| TS/JS | copy-only line extraction, container recursion; every emitted line is a verbatim substring | `:heuristic` |
+| TS/TSX | **tree-sitter NIF** — grammar-accurate span extraction; verbatim slices; handles multiline generics, arrow-function consts, overloads, nested members, braces-in-strings | `:exact` |
+| TS/JS (fallback) | copy-only regex line extraction when the NIF is unavailable | `:heuristic` |
 | Markdown/prose | outline + first sentence per section | `:exact` |
 | unknown/binary | passthrough / stub — never fabricated | `:raw_fallback` |
+
+The tree-sitter extractor (Rust NIF via Rustler, `native/atp_treesitter`) never
+fabricates: it returns byte-range *spans* and the Elixir side slices the original
+source verbatim — tree-sitter only decides *where* to cut. If the native crate is
+not built, TS transparently falls back to the regex extractor (`:heuristic`), so
+coverage is never lost.
 
 The default `profile` is `:faithful` (LLM off). `:faithful_plus_advisory` adds a
 gated, labelled LLM summary; if the model is down (health gate `:degraded`),
