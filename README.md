@@ -105,13 +105,16 @@ Application
 
 ```bash
 mix deps.get
-mix test                      # 53 BDD scenarios (Gherkin .feature files)
+mix test                      # 70 BDD scenarios (Gherkin .feature files)
 
 # one-shot generation for a configured repo
 mix atp.gen --repo my_repo
 
 # serve a repo's read-view over MCP (stdio) — launch from an MCP client
 mix atp.serve --repo my_repo
+
+# real background-loop smoke test against the live local model (needs Ollama up)
+mix atp.smoke
 ```
 
 Configure repos in `config/dev.exs`:
@@ -133,6 +136,22 @@ config :async_token_prepper,
 ## Testing
 
 Every behaviour has a Gherkin `.feature` file (under `features/`, compiled to
-ExUnit by Cabbage) in parity with the implementation. The suite covers the
-faithfulness invariants, transcript facts with hand-computed token sums, git
-worktree lifecycle, LLM gating (Bypass-backed), and the full pipeline end-to-end.
+ExUnit by Cabbage) in parity with the implementation. `mix test` (70 scenarios)
+covers the faithfulness invariants, transcript facts with hand-computed token
+sums, git worktree lifecycle, LLM gating (Bypass-backed), and the full pipeline
+end-to-end — all with fake HTTP / mocked providers, so it is fast and needs no
+model.
+
+### Real background-loop smoke test
+
+`mix atp.smoke` is the end-to-end proof against a **live** local model. It is not
+part of `mix test` (it needs Ollama up and takes minutes on a 12B model). It
+seeds a throwaway git repo, starts the actual per-repo `WorktreeManager` /
+`JobCoordinator` / `Watcher` under the app's supervisor with the
+`:faithful_plus_advisory` profile, fires a change event, and waits for the
+debounced background generation to materialize — then asserts the read-view got a
+commit whose skeleton omits bodies and whose view carries a real LLM-generated
+advisory block, with the manifest recording `health: ok`.
+
+The `Watcher` runs each generation in a supervised `Task` (not inline), so it
+stays responsive to further events while a slow model call is in flight.

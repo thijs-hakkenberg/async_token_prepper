@@ -54,7 +54,15 @@ defmodule AsyncTokenPrepper.Repo.Watcher do
 
   @impl true
   def handle_info(:flush, state) do
-    _ = JobCoordinator.run_now(state.repo.id)
+    # Run the (potentially minutes-long) generation in a supervised Task so the
+    # Watcher stays responsive to further events and status calls. `flushes` is
+    # incremented at fire time — one flush per debounced burst.
+    repo_id = state.repo.id
+
+    Task.Supervisor.start_child(AsyncTokenPrepper.Job.TaskSupervisor, fn ->
+      JobCoordinator.run_now(repo_id)
+    end)
+
     {:noreply, %{state | timer: nil, flushes: state.flushes + 1}}
   end
 end
