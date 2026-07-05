@@ -37,17 +37,44 @@ source verbatim — tree-sitter only decides *where* to cut. If the native crate
 not built, TS transparently falls back to the regex extractor (`:heuristic`), so
 coverage is never lost.
 
-The default `profile` is `:faithful` (LLM off). `:faithful_plus_advisory` adds a
-gated, labelled LLM summary; if the model is down (health gate `:degraded`),
-truncated, or returns non-JSON, the advisory section is simply omitted.
+The default `profile` is `:faithful` (LLM off — the pipeline is 100%
+deterministic). `:faithful_plus_advisory` turns the local model on for the
+advisory passes below.
+
+## Where the local model is used
+
+Under `:faithful_plus_advisory`, a local Ollama model (OpenAI-compatible endpoint,
+no API key) is invoked during a generation for two things, both **gated** and
+**advisory-only** — they append to, never replace, the deterministic output:
+
+- **Per-file advisory prose** (`Advisor`) — 1–3 plain sentences describing a
+  module's or doc's purpose, appended below the skeleton in a block labelled
+  `advisory summary (LLM-generated, may be inaccurate)`.
+- **Conversation digests** — the advisory `session_intent` / `decisions` /
+  `pending_tasks` summary that follows the deterministic transcript facts.
+
+Every model call runs through the same guards: a zero-token completion (model
+never ran), a truncated one (`completion_tokens == max_tokens` or a `length`
+finish), or empty/invalid content all return `:skip`, and the advisory is simply
+omitted. `HealthGate` runs a control probe before advisory generation; if the
+model is `:degraded`, all advisory work is skipped and the deterministic view
+still ships.
+
+> Note: use a non-reasoning model (e.g. the gemma coder tag) or a generous
+> `max_tokens` for advisory work. A reasoning model that emits its trace before
+> the answer can hit the token cap with empty `content` — the truncation guard
+> correctly rejects that as `:skip` rather than emit a partial summary.
 
 ## What it compacts
 
-1. **The repo** — code skeletons + reduced docs → `ctx/read-view` worktree.
-2. **The conversation chain** — Claude Code transcripts (`~/.claude/projects/*/*.jsonl`),
-   via a deterministic phase (exact tool histogram, file categorisation, errors with
-   resolution status, token usage **summed from the real `usage` fields**) plus an
-   optional gated advisory summary. (Ported from the opencode hybrid-compaction PR.)
+1. **The repo** — code skeletons + reduced docs → `ctx/read-view` worktree, with
+   optional per-file advisory prose under `:faithful_plus_advisory`.
+2. **The conversation chain** — Claude Code transcripts (located by the repo's
+   path slug under `~/.claude/projects/`), compacted into
+   `context/conversations/<session>.md`: a deterministic phase (exact tool
+   histogram, file categorisation, errors with resolution status, token usage
+   **summed from the real `usage` fields**) plus, under the advisory profile, a
+   gated LLM summary. (Ported from the opencode hybrid-compaction PR.)
 
 ## Architecture
 
@@ -65,7 +92,9 @@ Application
   source tree; commits a generation only when the tree changed, labelled with the
   source sha.
 - **Generation** — lists tracked files at a sha, reads via `git show` (no checkout),
-  renders each, writes `context/MANIFEST.json`.
+  renders each, optionally appends advisory prose (`Advisor`) and compacts the
+  repo's transcripts (`Transcript.Locator`/`Digest`) into `context/conversations/`,
+  and writes `context/MANIFEST.json`.
 - **Watcher** — cancel-and-reset debounce so an event burst collapses to one
   generation off a consistent HEAD snapshot.
 - **MCP.Server** — the consumption surface. `read_view` returns the skeleton **plus**

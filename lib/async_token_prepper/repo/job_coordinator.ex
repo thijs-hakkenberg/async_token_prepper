@@ -58,7 +58,9 @@ defmodule AsyncTokenPrepper.Repo.JobCoordinator do
   end
 
   defp generate_and_materialize(%Repo{} = repo, sha) do
-    health = if repo.profile == :faithful_plus_advisory, do: HealthGate.status(), else: :ok
+    # Only under the advisory profile do we consult the model; probe live so a
+    # stale :ok doesn't drive advisory calls at a model that has since gone down.
+    health = if repo.profile == :faithful_plus_advisory, do: HealthGate.probe(), else: :ok
 
     with {:ok, {files, manifest}} <- Generation.run(repo, sha, health: health),
          {:ok, outcome} <- WorktreeManager.materialize(repo.id, files, sha) do
