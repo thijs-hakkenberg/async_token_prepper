@@ -4,6 +4,7 @@ defmodule AsyncTokenPrepper.Features.LLMClientTest do
   import Mox
 
   alias AsyncTokenPrepper.LLM.{Client, Completion, HealthGate, ProviderMock}
+  alias AsyncTokenPrepper.Config.Store
 
   setup :set_mox_from_context
   setup :verify_on_exit!
@@ -13,7 +14,12 @@ defmodule AsyncTokenPrepper.Features.LLMClientTest do
   defp fake_ollama(state, body) do
     bypass = Bypass.open()
 
+    test_pid = self()
+
     Bypass.expect(bypass, "POST", "/chat/completions", fn conn ->
+      {:ok, raw, conn} = Plug.Conn.read_body(conn)
+      send(test_pid, {:request_body, Jason.decode!(raw)})
+
       conn
       |> Plug.Conn.put_resp_header("content-type", "application/json")
       |> Plug.Conn.resp(200, Jason.encode!(body))
@@ -53,6 +59,28 @@ defmodule AsyncTokenPrepper.Features.LLMClientTest do
     {:ok, Map.put(state, :result, result)}
   end
 
+  defwhen ~r/^the client sends a chat request using only config defaults$/, _m, state do
+    # Point Config.Store's default endpoint at the Bypass server but keep the
+    # default model, then call chat/2 with NO opts so it must resolve everything
+    # from the Store (the path a real background generation uses).
+    prev = Store.all()
+
+    Store.put(%{
+      llm_provider: %{
+        name: "ollama",
+        base_url: state.base_url,
+        model: "hf.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF:latest"
+      },
+      query: %{temperature: 0.0, max_tokens: 64, receive_timeout: 5_000},
+      repos: []
+    })
+
+    on_exit(fn -> Store.put(prev) end)
+
+    result = Client.chat([%{role: "user", content: "hi"}])
+    {:ok, Map.put(state, :result, result)}
+  end
+
   defwhen ~r/^the client sends a chat request with max tokens (?<max>\d+)$/, %{max: max}, state do
     result =
       Client.chat([%{role: "user", content: "hi"}],
@@ -65,6 +93,12 @@ defmodule AsyncTokenPrepper.Features.LLMClientTest do
 
   defthen ~r/^the client returns a completion$/, _m, state do
     assert {:ok, %Completion{}} = state.result
+    {:ok, state}
+  end
+
+  defthen ~r/^the request used the default gemma coder model$/, _m, state do
+    assert_receive {:request_body, body}, 2_000
+    assert body["model"] == "hf.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF:latest"
     {:ok, state}
   end
 

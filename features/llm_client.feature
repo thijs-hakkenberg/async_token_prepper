@@ -10,6 +10,12 @@ Feature: Local LLM client gating
     And the completion content is not empty
     And the completion is not truncated
 
+  Scenario: The client resolves model and endpoint from Config.Store defaults
+    Given a fake Ollama that returns a normal completion
+    When the client sends a chat request using only config defaults
+    Then the client returns a completion
+    And the request used the default gemma coder model
+
   Scenario: A zero-token response means the model never ran
     Given a fake Ollama that returns a zero-token response
     When the client sends a chat request

@@ -29,7 +29,8 @@ defmodule AsyncTokenPrepper.Config.Store do
       base_url: "http://localhost:11434/v1",
       model: "hf.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF:latest"
     },
-    query: %{temperature: 0.0, max_tokens: 1024},
+    # receive_timeout suits a local 12B coder model on Apple Silicon (1-3 min/call).
+    query: %{temperature: 0.0, max_tokens: 1024, receive_timeout: 300_000},
     embed_model: "nomic-embed-text",
     llm_concurrency: 1,
     debounce_ms: 1500,

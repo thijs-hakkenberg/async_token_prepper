@@ -37,7 +37,11 @@ defmodule AsyncTokenPrepper.LLM.Client do
     }
 
     url = String.trim_trailing(base_url, "/") <> "/chat/completions"
-    req_opts = Keyword.take(opts, [:finch, :plug, :retry, :receive_timeout])
+
+    # Local 12B models take 1-3 min/call on Apple Silicon; Req's 15s default is
+    # far too short. Default generous, overridable per-call and via config.
+    timeout = opts[:receive_timeout] || query_cfg()[:receive_timeout] || 300_000
+    req_opts = [receive_timeout: timeout] ++ Keyword.take(opts, [:finch, :plug, :retry])
 
     case Req.post([url: url, json: body] ++ req_opts) do
       {:ok, %Req.Response{status: 200, body: resp}} ->
@@ -103,8 +107,17 @@ defmodule AsyncTokenPrepper.LLM.Client do
   defp provider_cfg, do: config()[:llm_provider] || %{}
   defp query_cfg, do: config()[:query] || %{}
 
+  # Prefer the normalized config held by Config.Store (which fills the model,
+  # endpoint, and timeout defaults). Fall back to raw app env when the Store
+  # isn't running (e.g. a bare `mix run` without the app started).
   defp config do
-    Application.get_all_env(:async_token_prepper) |> Map.new()
+    if Process.whereis(AsyncTokenPrepper.Config.Store) do
+      AsyncTokenPrepper.Config.Store.all()
+    else
+      Application.get_all_env(:async_token_prepper) |> Map.new()
+    end
+  rescue
+    _ -> Application.get_all_env(:async_token_prepper) |> Map.new()
   end
 
   defp int(nil), do: 0
